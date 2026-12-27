@@ -66,7 +66,12 @@ pub fn has_intel_gpu() -> Option<bool> {
 }
 
 /// The devices for `mode` on a machine with `gpus` (its Vulkan adapters).
-pub fn resolve(mode: HwDecodeMode, gpus: &[wgpu::AdapterInfo], macos: bool) -> Vec<HwDevice> {
+pub fn resolve(
+    mode: HwDecodeMode,
+    gpus: &[wgpu::AdapterInfo],
+    macos: bool,
+    has_nvidia: bool,
+) -> Vec<HwDevice> {
     if macos {
         return match mode {
             HwDecodeMode::Off => Vec::new(),
@@ -84,7 +89,6 @@ pub fn resolve(mode: HwDecodeMode, gpus: &[wgpu::AdapterInfo], macos: bool) -> V
         .collect();
     let of_type = |device_type| real.iter().find(|gpu| gpu.device_type == device_type);
     let vulkan_on = |gpu: &&wgpu::AdapterInfo| HwDevice::Vulkan(Some(gpu.name.clone()));
-    let has_nvidia = real.iter().any(|gpu| gpu.vendor == NVIDIA_VENDOR_ID);
     match mode {
         HwDecodeMode::Off => Vec::new(),
         HwDecodeMode::Nvdec => vec![HwDevice::Cuda],
@@ -96,9 +100,18 @@ pub fn resolve(mode: HwDecodeMode, gpus: &[wgpu::AdapterInfo], macos: bool) -> V
         HwDecodeMode::Auto => {
             let integrated = of_type(wgpu::DeviceType::IntegratedGpu);
             let discrete = of_type(wgpu::DeviceType::DiscreteGpu);
-            if let (Some(integrated), Some(_)) = (integrated, discrete) {
-                // Hybrid laptop: decoding on the discrete GPU would wake it.
-                return vec![vulkan_on(integrated)];
+            if let (Some(integrated), Some(discrete)) = (integrated, discrete) {
+                // Hybrid laptop: integrated first (decoding on the discrete
+                // GPU would wake it), but keep the discrete GPU and NVDEC as
+                // fallbacks: an integrated GPU without Vulkan video decode
+                // (Intel on Windows) must not leave Auto on the CPU while a
+                // working decoder sits next to it. `created` drops the
+                // devices that do not open, in this order.
+                let mut devices = vec![vulkan_on(integrated), vulkan_on(discrete)];
+                if has_nvidia {
+                    devices.push(HwDevice::Cuda);
+                }
+                return devices;
             }
             // Vulkan first: its frames can stay on the GPU up to the
             // encoder (#133), NVDEC's cannot.
@@ -109,6 +122,32 @@ pub fn resolve(mode: HwDecodeMode, gpus: &[wgpu::AdapterInfo], macos: bool) -> V
                 .collect()
         }
     }
+}
+
+/// The adapter whose Vulkan device may double as the UI device for
+/// zero-copy preview, if any. Only the first resolved decoder counts:
+/// zero-copy shares that exact device, so a fallback behind it cannot
+/// take over. An integrated GPU never takes the UI over while a discrete
+/// one exists (Auto decodes on the integrated GPU of a hybrid laptop,
+/// the UI stays on the discrete one through the normal selector).
+pub fn zero_copy_target(
+    mode: HwDecodeMode,
+    gpus: &[wgpu::AdapterInfo],
+    discrete_elsewhere: bool,
+) -> Option<String> {
+    let first = resolve(mode, gpus, false, false).into_iter().next()?;
+    let HwDevice::Vulkan(Some(name)) = first else {
+        return None;
+    };
+    let adapter = gpus.iter().find(|gpu| gpu.name == name)?;
+    let discrete_exists = discrete_elsewhere
+        || gpus
+            .iter()
+            .any(|gpu| gpu.device_type == wgpu::DeviceType::DiscreteGpu);
+    if adapter.device_type != wgpu::DeviceType::DiscreteGpu && discrete_exists {
+        return None;
+    }
+    Some(name)
 }
 
 static GPUS: OnceLock<Vec<wgpu::AdapterInfo>> = OnceLock::new();
@@ -123,16 +162,44 @@ fn gpus() -> &'static [wgpu::AdapterInfo] {
     })
 }
 
+static PRIMARY: OnceLock<Vec<wgpu::AdapterInfo>> = OnceLock::new();
+
+fn primary_adapters() -> &'static [wgpu::AdapterInfo] {
+    PRIMARY.get_or_init(|| {
+        if cfg!(target_os = "macos") {
+            Vec::new()
+        } else {
+            vv_render::primary_adapters()
+        }
+    })
+}
+
+/// An NVIDIA GPU on any primary backend: Vulkan alone can miss it on
+/// Windows, which used to remove NVDEC from Auto entirely.
+pub fn has_nvidia() -> bool {
+    gpus().iter().any(|gpu| gpu.vendor == NVIDIA_VENDOR_ID)
+        || primary_adapters()
+            .iter()
+            .any(|gpu| gpu.vendor == NVIDIA_VENDOR_ID)
+}
+
+/// A discrete GPU on any primary backend, for the zero-copy guard.
+pub fn discrete_exists() -> bool {
+    primary_adapters()
+        .iter()
+        .any(|gpu| gpu.device_type == wgpu::DeviceType::DiscreteGpu)
+}
+
 /// Every GPU decoder of this machine for the export window, the Playback
 /// setting's first. Starts checking them in the background, so the ones that
 /// do not open turn `known_unavailable` while the window is up.
 pub fn export_choices() -> Vec<HwDevice> {
     let macos = cfg!(target_os = "macos");
-    let has_nvidia = gpus().iter().any(|gpu| gpu.vendor == NVIDIA_VENDOR_ID);
+    let has_nvidia = has_nvidia();
     let mut choices = devices();
     let candidates = [HwDecodeMode::Auto, HwDecodeMode::Vulkan]
         .into_iter()
-        .flat_map(|mode| resolve(mode, gpus(), macos))
+        .flat_map(|mode| resolve(mode, gpus(), macos, has_nvidia))
         .chain(has_nvidia.then_some(HwDevice::Cuda));
     for device in candidates {
         if !choices.contains(&device) {
@@ -155,7 +222,7 @@ pub fn auto_device() -> Option<Option<HwDevice>> {
     let macos = cfg!(target_os = "macos");
     let gpus = if macos { &[][..] } else { GPUS.get()? };
     Some(
-        resolve(HwDecodeMode::Auto, gpus, macos)
+        resolve(HwDecodeMode::Auto, gpus, macos, has_nvidia())
             .into_iter()
             .find(|device| !vv_media::hw::known_unavailable(device)),
     )
@@ -214,7 +281,7 @@ pub fn fallback() -> Option<Fallback> {
 }
 
 fn created(mode: HwDecodeMode) -> Vec<HwDevice> {
-    let resolved = resolve(mode, gpus(), cfg!(target_os = "macos"));
+    let resolved = resolve(mode, gpus(), cfg!(target_os = "macos"), has_nvidia());
     let devices: Vec<HwDevice> = resolved
         .iter()
         .filter(|device| vv_media::hw::available(device))

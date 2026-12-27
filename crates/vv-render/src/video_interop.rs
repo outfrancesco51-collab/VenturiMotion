@@ -165,7 +165,7 @@ impl QueueLocks {
     }
 }
 
-/// Opens the adapter whose name contains `adapter_name` (else the default
+/// Opens the adapter named exactly `adapter_name` (else the default
 /// one) with Vulkan video decode. `None`, saying why on stderr, where it
 /// has none.
 #[cfg(not(target_os = "macos"))]
@@ -177,7 +177,7 @@ pub fn open(adapter_name: Option<&str>) -> Option<VideoDevice> {
     let adapter = match adapter_name {
         Some(name) => pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN))
             .into_iter()
-            .find(|a| a.get_info().name.contains(name))?,
+            .find(|a| a.get_info().name == name)?,
         None => pollster::block_on(instance.request_adapter(&Default::default())).ok()?,
     };
     let unavailable = |why: &str| {

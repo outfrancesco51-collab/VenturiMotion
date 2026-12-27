@@ -391,7 +391,10 @@ fn shade(in: VertexOutput) -> vec4<f32> {
 
     // U/V are at half resolution (4:2:0): sampling them at the same uv
     // as the Y plane with a bilinear sampler also does the chroma
-    // upsampling, for free.
+    // upsampling, for free. SampleLevel, not Sample: shade() runs after
+    // per-pixel early returns, so implicit derivatives are undefined in
+    // divergent flow (HLSL/DX12 may return 0, alpha included); every
+    // texture here has a single mip level anyway.
     let mode = transform.color.w;
     var rgb: vec3<f32>;
     var out_alpha: f32;
@@ -403,17 +406,17 @@ fn shade(in: VertexOutput) -> vec4<f32> {
         // background: the color is already multiplied by the alpha, and
         // the alpha-over of this pass would multiply it again.
         let texel_uv = select(source_uv, in.uv, transform.extra.w > 1.5);
-        let texel = textureSample(y_tex, input_sampler, texel_uv);
+        let texel = textureSampleLevel(y_tex, input_sampler, texel_uv, 0.0);
         rgb = clamp(texel.rgb / max(texel.a, 1.0 / 255.0), vec3<f32>(0.0), vec3<f32>(1.0));
         out_alpha = alpha * texel.a;
     } else {
-        let y_sample = textureSample(y_tex, input_sampler, source_uv).r;
+        let y_sample = textureSampleLevel(y_tex, input_sampler, source_uv, 0.0).r;
         if (mode > 1.5) {
             rgb = transform.solid.rgb;
             out_alpha = alpha * transform.solid.a * y_sample;
         } else {
-            let u_texel = textureSample(u_tex, input_sampler, source_uv);
-            let v_planar = textureSample(v_tex, input_sampler, source_uv).r;
+            let u_texel = textureSampleLevel(u_tex, input_sampler, source_uv, 0.0);
+            let v_planar = textureSampleLevel(v_tex, input_sampler, source_uv, 0.0).r;
             let u_sample = u_texel.r;
             let v_sample = select(v_planar, u_texel.g, transform.planes.x > 0.5);
             let matrix_id = i32(transform.color.x);
@@ -435,7 +438,7 @@ fn shade(in: VertexOutput) -> vec4<f32> {
     }
     // 1x1 placeholder for a layer without real per-pixel coverage: it always
     // samples 1.0, no effect (see the docs of `a_tex`).
-    out_alpha = out_alpha * textureSample(a_tex, input_sampler, source_uv).r;
+    out_alpha = out_alpha * textureSampleLevel(a_tex, input_sampler, source_uv, 0.0).r;
     return vec4<f32>(rgb, out_alpha);
 }
 

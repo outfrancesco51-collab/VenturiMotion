@@ -315,6 +315,8 @@ struct VenturiApp {
     /// Layers and output of the texture's last composition: an identical
     /// one is skipped instead of re-uploading every plane on each repaint.
     viewer_content: Option<(Vec<frame_provider::OwnedLayer>, vv_render::OutputFrame)>,
+    /// The one-shot preview diagnostic (see `log_preview_diag`) has run.
+    preview_diag_done: bool,
     viewer_zoom: viewer_zoom::ViewerZoom,
     /// Player box and frame size of the last draw, for the zoom shortcuts.
     viewer_geometry: Option<(egui::Rect, egui::Vec2)>,
@@ -550,6 +552,7 @@ impl Default for VenturiApp {
             video_texture_id: None,
             video_display_size: None,
             viewer_content: None,
+            preview_diag_done: false,
             viewer_zoom: viewer_zoom::ViewerZoom::default(),
             viewer_geometry: None,
             viewer_scale: 1.0,
@@ -2135,6 +2138,67 @@ impl VenturiApp {
         }
     }
 
+    /// One-shot diagnostic for a black preview: where the first composed
+    /// frame's pixels are (decoded Y plane vs compositor output readback),
+    /// on which adapter/backend. Written next to the settings (the release
+    /// build has no console on Windows) and to stderr.
+    fn log_preview_diag(
+        &self,
+        render_state: &eframe::egui_wgpu::RenderState,
+        layers: &[frame_provider::OwnedLayer],
+        texture: &wgpu::Texture,
+    ) {
+        let info = render_state.adapter.get_info();
+        let mut lines = vec![format!(
+            "preview diag: adapter={} backend={:?} type={:?} hw_decode={} layers={} output={}x{} format={:?}",
+            info.name,
+            info.backend,
+            info.device_type,
+            self.settings.hw_decode.id(),
+            layers.len(),
+            texture.width(),
+            texture.height(),
+            texture.format(),
+        )];
+        for layer in layers {
+            if let frame_provider::OwnedContent::Video { frame, .. } = &layer.content {
+                let (mut min, mut max, mut sum) = (255u8, 0u8, 0u64);
+                for &v in frame.y.iter().step_by(997) {
+                    min = min.min(v);
+                    max = max.max(v);
+                    sum += u64::from(v);
+                }
+                let samples = frame.y.len().div_ceil(997).max(1) as u64;
+                lines.push(format!(
+                    "preview diag: cpu frame {}x{} y_min={min} y_max={max} y_mean={} alpha={} full_range={}",
+                    frame.width,
+                    frame.height,
+                    sum / samples,
+                    frame.alpha.is_some(),
+                    frame.full_range,
+                ));
+            }
+        }
+        let pixels = self
+            .compositor
+            .read_rgba_texture(texture, texture.width(), texture.height());
+        let center = ((texture.height() / 2 * texture.width() + texture.width() / 2) * 4) as usize;
+        let max_rgb = pixels
+            .chunks_exact(4)
+            .map(|p| p[0].max(p[1]).max(p[2]))
+            .max()
+            .unwrap_or(0);
+        lines.push(format!(
+            "preview diag: compositor output center_rgba={:?} max_rgb={max_rgb}",
+            &pixels[center..center + 4],
+        ));
+        let text = lines.join("\n");
+        eprintln!("{text}");
+        if let Some(dir) = self.settings_path.as_deref().and_then(|path| path.parent()) {
+            let _ = std::fs::write(dir.join("preview-diag.log"), format!("{text}\n"));
+        }
+    }
+
     /// Composes `layers` and shows the resulting texture in the viewer, without
     /// readback. It does nothing without a shared device (tests).
     fn show_composited(
@@ -2170,6 +2234,10 @@ impl VenturiApp {
             .compositor
             .render_layers_to_texture(&render_layers, output);
         drop(render_layers);
+        if !self.preview_diag_done {
+            self.preview_diag_done = true;
+            self.log_preview_diag(&render_state, &layers, &texture);
+        }
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut renderer = render_state.renderer.write();
         match self.video_texture_id {
@@ -2595,7 +2663,8 @@ impl VenturiApp {
             if let Some(zero_copy) = &self.zero_copy {
                 let vulkan_first = matches!(
                     hw_decode::devices().first(),
-                    Some(vv_media::HwDevice::Vulkan(_))
+                    Some(vv_media::HwDevice::Vulkan(Some(name)))
+                        if *name == zero_copy.adapter_name
                 );
                 zero_copy
                     .enabled
@@ -5447,6 +5516,7 @@ fn main() -> eframe::Result<()> {
             importer: std::sync::Arc::new(device.importer),
             decoder: device.decoder,
             enabled: std::sync::Arc::new(true.into()),
+            adapter_name: gpu.name.clone(),
         }
     });
     let options = eframe::NativeOptions {
@@ -5544,20 +5614,19 @@ fn preview_zero_copy(mode: hw_decode::HwDecodeMode) -> Option<vv_session::export
         return None;
     }
     let gpus = vv_render::vulkan_adapters();
-    let first = hw_decode::resolve(mode, &gpus, false).into_iter().next()?;
-    let vv_media::HwDevice::Vulkan(adapter_name) = first else {
-        return None;
-    };
-    // Auto decodes on the integrated GPU of a hybrid laptop: the UI stays on
-    // the discrete one.
-    let on = |t| gpus.iter().any(|g| g.device_type == t);
-    let decodes_on = gpus.iter().find(|g| Some(&g.name) == adapter_name.as_ref());
-    if decodes_on.is_some_and(|g| g.device_type != wgpu::DeviceType::DiscreteGpu)
-        && on(wgpu::DeviceType::DiscreteGpu)
-    {
+    let adapter_name = hw_decode::zero_copy_target(mode, &gpus, hw_decode::discrete_exists())?;
+    // Never hand the UI to a device whose decoder does not actually open
+    // (Intel Vulkan video on Windows): the normal adapter selector and
+    // the CPU/fallback decoders are the safe path there.
+    let device = vv_media::HwDevice::Vulkan(Some(adapter_name.clone()));
+    if !vv_media::hw::available(&device) {
+        eprintln!(
+            "vv-app gpu: Vulkan decode unavailable on {adapter_name}, \
+             zero-copy preview off"
+        );
         return None;
     }
-    vv_session::export::open_zero_copy(adapter_name.as_deref())
+    vv_session::export::open_zero_copy(Some(&adapter_name))
 }
 
 /// `vv-app mcp [project.vvproj]`: an MCP server on stdin/stdout, no window.

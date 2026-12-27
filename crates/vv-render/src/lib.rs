@@ -46,11 +46,22 @@ pub(crate) fn submit(
 
 /// The Vulkan adapters of the machine, without opening them.
 pub fn vulkan_adapters() -> Vec<wgpu::AdapterInfo> {
+    adapters(wgpu::Backends::VULKAN)
+}
+
+/// The adapters of every primary backend (DX12 and Vulkan on Windows):
+/// a discrete GPU can be invisible to Vulkan yet present for DX12/CUDA,
+/// and decoder selection must not conclude it does not exist.
+pub fn primary_adapters() -> Vec<wgpu::AdapterInfo> {
+    adapters(wgpu::Backends::PRIMARY)
+}
+
+fn adapters(backends: wgpu::Backends) -> Vec<wgpu::AdapterInfo> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::VULKAN,
+        backends,
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
-    pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN))
+    pollster::block_on(instance.enumerate_adapters(backends))
         .iter()
         .map(|adapter| adapter.get_info())
         .collect()

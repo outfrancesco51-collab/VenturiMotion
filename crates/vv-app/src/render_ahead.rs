@@ -231,8 +231,12 @@ pub struct ZeroCopy {
     /// the copies wait on the same queue behind compositions too slow for
     /// the frame rate, and FFmpeg waits on the copies before decoding on.
     pub at_full_size: bool,
-    /// Off while the Playback decoder is not Vulkan: read when a decoder opens.
+    /// Off while the Playback decoder is not this adapter's Vulkan:
+    /// read when a decoder opens.
     pub enabled: Arc<AtomicBool>,
+    /// The adapter this device was opened on; the shared decoder may
+    /// only serve a setting whose first device is Vulkan on it.
+    pub adapter_name: String,
 }
 
 /// See the module docs. One per `VenturiApp`.

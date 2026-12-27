@@ -5077,6 +5077,7 @@ fn bench_playback() {
         importer: Arc::new(z.importer),
         decoder: z.decoder,
         enabled: Arc::new(true.into()),
+        adapter_name: z.adapter.get_info().name.clone(),
     });
     let mode = format!(
         "{mode}{}",

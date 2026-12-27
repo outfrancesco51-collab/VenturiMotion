@@ -37,8 +37,8 @@ jobs:
     # RUST_MIN_STACK only sizes spawned threads, so the main-thread
     # reserve is raised at link time with /STACK (applies to build
     # scripts and to vv-app.exe alike); 32 MiB is reserve, not commit.
-    RUST_MIN_STACK: "33554432"
-    RUSTFLAGS: "-C link-arg=/STACK:33554432"
+        RUST_MIN_STACK: "33554432"
+      RUSTFLAGS: "-C link-arg=/STACK:33554432"
     steps:
       - uses: actions/checkout@v7
 

@@ -359,6 +359,46 @@ fn a_cancelled_export_reports_it() {
     }
 }
 
+/// On a fast machine the export can be done before anyone ticks: the
+/// claim must not stay busy, and cancelling the finished job releases
+/// it so the next export can start without waiting for a tick.
+#[test]
+fn cancelling_a_finished_export_releases_the_claim() {
+    let dir = test_dir("export-cancel-done");
+    let mut session = Session::default();
+    let timeline = add_timeline(&mut session);
+    edit::insert_generator(
+        &mut session.project,
+        &mut session.history,
+        timeline,
+        edit::Generator::SolidColor,
+        0,
+        0,
+        None,
+    );
+    let (job, progress) = session
+        .export(timeline, ExportSettings::new(dir.join("out.mp4")), 0..5)
+        .unwrap();
+    // Wait for the thread to finish without ticking: the claim is still
+    // held, uncollected, exactly as after a fast export.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !progress.lock().unwrap().done {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "export never finished"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!session.is_exporting(), "done is not busy");
+    assert!(!session.cancel_export(job), "nothing left to cancel");
+    assert_eq!(session.running_export(), None, "claim released");
+    let (next, _) = session
+        .export(timeline, ExportSettings::new(dir.join("next.mp4")), 0..5)
+        .expect("the next export starts at once");
+    assert_ne!(next, job);
+    run_jobs(&mut session);
+}
+
 #[test]
 fn relink_by_name_is_one_undo_step() {
     let dir = test_dir("relink");

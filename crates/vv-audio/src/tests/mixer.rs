@@ -494,6 +494,9 @@ fn stereo_mix_keeps_channels_interleaved() {
 
 #[test]
 fn mixer_seek_and_snapshot_swaps_do_not_reopen_or_leak() {
+    if crate::mixer::skip_without_output_device() {
+        return;
+    }
     let mut mixer = Mixer::new().unwrap();
     mixer.seek(12_345);
     assert_eq!(

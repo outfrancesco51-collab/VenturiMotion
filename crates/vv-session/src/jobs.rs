@@ -659,6 +659,9 @@ impl Session {
         settings: ExportSettings,
         range: std::ops::Range<FrameIdx>,
     ) -> Option<(JobId, Arc<Mutex<ExportProgress>>)> {
+        // A finished export nobody collected yet must not block the next
+        // one: on a fast machine it can be done before the first tick.
+        self.poll_export();
         if self.jobs.export.is_some() {
             return None;
         }
@@ -703,7 +706,13 @@ impl Session {
     }
 
     pub fn is_exporting(&self) -> bool {
-        self.jobs.export.is_some()
+        // Done but not collected by `tick` yet is not busy any more: the
+        // preview paused for the export may resume at once.
+        self.jobs.export.as_ref().is_some_and(|running| {
+            !self
+                .export_progress(running.job)
+                .is_some_and(|p| p.lock().unwrap().done)
+        })
     }
 
     pub fn running_export(&self) -> Option<JobId> {
@@ -715,8 +724,10 @@ impl Session {
     }
 
     /// `false` if `job` is not the running export.
-    pub fn cancel_export(&self, job: JobId) -> bool {
-        // Done but not collected by `tick` yet: nothing left to cancel.
+    pub fn cancel_export(&mut self, job: JobId) -> bool {
+        // Done but not collected by `tick` yet: nothing left to cancel,
+        // but collect it now so the export claim is released instead of
+        // staying busy until the next tick.
         let done = self
             .export_progress(job)
             .is_some_and(|p| p.lock().unwrap().done);
@@ -724,6 +735,10 @@ impl Session {
             Some(running) if running.job == job && !done => {
                 running.cancel.store(true, Ordering::Relaxed);
                 true
+            }
+            Some(running) if running.job == job => {
+                self.poll_export();
+                false
             }
             _ => false,
         }

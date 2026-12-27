@@ -324,7 +324,8 @@ fn every_stream_of_a_file_starts_playing_before_any_of_them_is_fully_decoded() {
 
 #[test]
 fn a_stretch_is_computed_in_background_and_dropped_once_unused() {
-    if vv_audio::stretch::skip_without_rubberband() {
+    if vv_audio::stretch::skip_without_rubberband() || vv_audio::mixer::skip_without_output_device()
+    {
         return;
     }
     let (_dir_path, path) = sine_wav("stretched.wav", 2);

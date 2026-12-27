@@ -1261,7 +1261,7 @@ pub(crate) fn export_status(session: &Session, args: JobArgs) -> ToolResult {
     })))
 }
 
-pub(crate) fn cancel_export(session: &Session, args: JobArgs) -> ToolResult {
+pub(crate) fn cancel_export(session: &mut Session, args: JobArgs) -> ToolResult {
     let job = job_id(&args)?;
     if !session.cancel_export(job) {
         return Err(ToolError(format!(

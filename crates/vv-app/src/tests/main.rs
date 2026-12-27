@@ -2635,7 +2635,8 @@ fn wait_for_playback_speed(app: &mut VenturiApp, speed: f64) {
 /// space bar always pauses and brings it back to 1x.
 #[test]
 fn fast_playback_key_cycles_speed_and_space_always_resets_it() {
-    if vv_audio::stretch::skip_without_rubberband() {
+    if vv_audio::stretch::skip_without_rubberband() || vv_audio::mixer::skip_without_output_device()
+    {
         return;
     }
     let mut app = VenturiApp::default();
@@ -2663,7 +2664,8 @@ fn fast_playback_key_cycles_speed_and_space_always_resets_it() {
 
 #[test]
 fn fast_playback_advances_the_playhead_faster() {
-    if vv_audio::stretch::skip_without_rubberband() {
+    if vv_audio::stretch::skip_without_rubberband() || vv_audio::mixer::skip_without_output_device()
+    {
         return;
     }
     let mut app = VenturiApp::default();
@@ -2684,7 +2686,8 @@ fn fast_playback_advances_the_playhead_faster() {
 /// (the audio always came from the media of the video clip).
 #[test]
 fn preview_mix_follows_audio_clip_edits() {
-    if vv_audio::stretch::skip_without_rubberband() {
+    if vv_audio::stretch::skip_without_rubberband() || vv_audio::mixer::skip_without_output_device()
+    {
         return;
     }
     let dir = vv_media::test_support::TempDir::new("vv-app-preview-mix-test");

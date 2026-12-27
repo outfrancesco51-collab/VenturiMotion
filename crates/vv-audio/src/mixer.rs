@@ -2393,6 +2393,29 @@ pub fn render_stretched(window: &StretchedWindow, channels: u16, position: u64, 
     }
 }
 
+/// For the tests that need a real output stream: true when they must be
+/// skipped because this machine has none (headless CI runners). Unlike
+/// `skip_without_rubberband` this also skips under CI: no runner setting
+/// can conjure a sound device, and the silent wall-clock fallback is
+/// covered by the tests that do not need a mixer.
+#[doc(hidden)]
+pub fn skip_without_output_device() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static NOTE: std::sync::Once = std::sync::Once::new();
+    if *AVAILABLE.get_or_init(|| Mixer::new().is_ok()) {
+        return false;
+    }
+    // Straight to stderr: the test harness hides `eprintln!` of passing tests.
+    NOTE.call_once(|| {
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr(),
+            "skipped: no audio output device on this machine"
+        );
+    });
+    true
+}
+
 /// Single cpal stream playing the current state. The position (timeline
 /// audio frame) is the playback clock.
 pub struct Mixer {

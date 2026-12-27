@@ -109,6 +109,8 @@ jobs:
 
       - name: Check vv-app
         run: cargo check -p vv-app --locked
+      - name: Test vv-app
+        run: cargo test -p vv-app --locked
 
       - name: Build vv-app (release)
         run: cargo build --release -p vv-app --locked

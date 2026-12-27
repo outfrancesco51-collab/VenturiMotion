@@ -1,10 +1,22 @@
 use super::*;
 use crate::model::*;
 
+// Absolute on both platforms, so `std::path::absolute` is the identity
+// and the exported URL is exact (a bare `/tmp/...` gains the current
+// drive on Windows).
+#[cfg(windows)]
+const MEDIA_PATH: &str = r"C:\tmp\a video.mp4";
+#[cfg(not(windows))]
+const MEDIA_PATH: &str = "/tmp/a video.mp4";
+#[cfg(windows)]
+const MEDIA_URL: &str = "file:///C:/tmp/a%20video.mp4";
+#[cfg(not(windows))]
+const MEDIA_URL: &str = "file:///tmp/a%20video.mp4";
+
 fn project() -> (Project, TimelineId, MediaId) {
     let mut project = Project::default();
     let media = project.media_pool.insert(MediaItem {
-        path: "/tmp/a video.mp4".into(),
+        path: MEDIA_PATH.into(),
         meta: MediaMeta {
             duration_frames: 1000,
             fps: Rational::new(30_000, 1001),
@@ -76,7 +88,7 @@ fn exports_tracks_in_compositing_order_with_gaps_between_clips() {
     assert_eq!(clip["source_range"]["start_time"]["rate"], 30.0);
     assert_eq!(clip["source_range"]["duration"]["value"], 300.0);
     let reference = &clip["media_references"]["DEFAULT_MEDIA"];
-    assert_eq!(reference["target_url"], "file:///tmp/a%20video.mp4");
+    assert_eq!(reference["target_url"], MEDIA_URL);
     assert_eq!(reference["available_range"]["duration"]["value"], 1000.0);
 
     let generator = &tracks[1]["children"][0]["media_references"]["DEFAULT_MEDIA"];
@@ -466,4 +478,39 @@ fn keeps_what_otio_cannot_represent_in_metadata() {
     assert_eq!(meta["linked_group"], 7);
     assert_eq!(meta["effects"]["gain_db"]["default"], -6.0);
     assert_eq!(meta["display_color"], "Indigo");
+}
+
+/// Windows path forms convert correctly even when the test host is not
+/// Windows (the conversion is a pure string function).
+#[test]
+fn file_url_handles_windows_drive_unc_and_unix_paths() {
+    assert_eq!(
+        path_str_to_file_url(r"C:\dir\a b.mp4"),
+        "file:///C:/dir/a%20b.mp4"
+    );
+    assert_eq!(
+        path_str_to_file_url(r"D:\tmp\a.mp4"),
+        "file:///D:/tmp/a.mp4"
+    );
+    assert_eq!(
+        path_str_to_file_url(r"\\server\share\a b.mp4"),
+        "file://server/share/a%20b.mp4"
+    );
+    assert_eq!(
+        path_str_to_file_url(r"\\?\C:\dir\a.mp4"),
+        "file:///C:/dir/a.mp4"
+    );
+    assert_eq!(
+        path_str_to_file_url(r"\\?\UNC\server\share\a.mp4"),
+        "file://server/share/a.mp4"
+    );
+    assert_eq!(
+        path_str_to_file_url("/tmp/a b.mp4"),
+        "file:///tmp/a%20b.mp4"
+    );
+    // A backslash is a valid Unix filename character, not a separator.
+    assert_eq!(
+        path_str_to_file_url(r"/tmp/a\b.mp4"),
+        "file:///tmp/a%5Cb.mp4"
+    );
 }

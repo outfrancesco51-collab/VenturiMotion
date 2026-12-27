@@ -280,16 +280,56 @@ fn time_range(start: FrameIdx, duration: FrameIdx, fps: Rational) -> Value {
 
 fn file_url(path: &Path) -> String {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut url = String::from("file://");
-    for byte in absolute.to_string_lossy().bytes() {
+    path_str_to_file_url(&absolute.to_string_lossy())
+}
+
+/// Pure string conversion so Windows forms are testable on any host:
+/// `C:\a b.mp4` -> `file:///C:/a%20b.mp4`, `\\srv\share\a.mp4` ->
+/// `file://srv/share/a.mp4`, `/tmp/a b.mp4` -> `file:///tmp/a%20b.mp4`.
+fn path_str_to_file_url(path: &str) -> String {
+    // Extended-length prefixes have no URL form; unwrap them first.
+    let path = if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        path.to_owned()
+    };
+    if let Some(unc) = path.strip_prefix(r"\\") {
+        let (authority, rest) = match unc.find(['\\', '/']) {
+            Some(i) => (&unc[..i], &unc[i..]),
+            None => (unc, ""),
+        };
+        return format!(
+            "file://{}{}",
+            percent_encode(authority, false),
+            percent_encode(rest, true)
+        );
+    }
+    let bytes = path.as_bytes();
+    let is_drive = bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes.len() == 2 || matches!(bytes[2], b'\\' | b'/'));
+    if is_drive {
+        let rest = if bytes.len() == 2 { "/" } else { &path[2..] };
+        return format!("file:///{}{}", &path[..2], percent_encode(rest, true));
+    }
+    format!("file://{}", percent_encode(&path, false))
+}
+
+fn percent_encode(text: &str, backslash_as_slash: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
-                url.push(byte as char)
+                out.push(byte as char)
             }
-            _ => url.push_str(&format!("%{byte:02X}")),
+            b'\\' if backslash_as_slash => out.push('/'),
+            _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
-    url
+    out
 }
 
 #[cfg(test)]

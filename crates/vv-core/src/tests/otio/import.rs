@@ -28,6 +28,26 @@ fn probe_from(media: Vec<(&'static str, MediaMeta)>) -> impl FnMut(&Path) -> Pro
     }
 }
 
+// Absolute on both platforms, so an export/import round trip returns
+// the identical path (a bare `/tmp/...` gains the current drive when
+// `std::path::absolute` resolves it on Windows).
+#[cfg(windows)]
+const TMP_A: &str = r"C:\tmp\a.mp4";
+#[cfg(not(windows))]
+const TMP_A: &str = "/tmp/a.mp4";
+#[cfg(windows)]
+const B_ROLL_PATH: &str = r"C:\media\b roll.mov";
+#[cfg(not(windows))]
+const B_ROLL_PATH: &str = "/media/b roll.mov";
+#[cfg(windows)]
+const VOICE_WAV: &str = r"C:\tmp\voice.wav";
+#[cfg(not(windows))]
+const VOICE_WAV: &str = "/tmp/voice.wav";
+#[cfg(windows)]
+const VOICE_URL: &str = "file:///C:/tmp/voice.wav";
+#[cfg(not(windows))]
+const VOICE_URL: &str = "file:///tmp/voice.wav";
+
 fn span(clip: &Clip) -> (FrameIdx, FrameIdx, FrameIdx, Rational) {
     (
         clip.timeline_start,
@@ -44,7 +64,7 @@ fn a_venturi_export_imports_back_unchanged() {
     let media_meta = meta(Rational::new(30_000, 1001), 1000);
     let mut project = Project::default();
     let media = project.media_pool.insert(MediaItem {
-        path: "/tmp/a.mp4".into(),
+        path: TMP_A.into(),
         meta: media_meta.clone(),
         content_hash: 42,
         compound: None,
@@ -119,7 +139,7 @@ fn a_venturi_export_imports_back_unchanged() {
     });
 
     let otio = timeline_to_otio(&project, timeline_id, None);
-    let mut probe = probe_from(vec![("/tmp/a.mp4", media_meta.clone())]);
+    let mut probe = probe_from(vec![(TMP_A, media_meta.clone())]);
     let imported = project_from_otio(&otio, Path::new("/"), &mut probe, None).unwrap();
     assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
 
@@ -807,7 +827,7 @@ fn audio_only_meta() -> MediaMeta {
 fn audio_only_media_round_trips_and_is_refused_on_video_tracks() {
     let mut project = Project::default();
     let media = project.media_pool.insert(MediaItem {
-        path: "/tmp/voice.wav".into(),
+        path: VOICE_WAV.into(),
         meta: audio_only_meta(),
         content_hash: 42,
         compound: None,
@@ -837,7 +857,7 @@ fn audio_only_media_round_trips_and_is_refused_on_video_tracks() {
     crate::Command::apply(&mut split, &mut project);
 
     let otio = timeline_to_otio(&project, timeline_id, None);
-    let mut probe = probe_from(vec![("/tmp/voice.wav", audio_only_meta())]);
+    let mut probe = probe_from(vec![(VOICE_WAV, audio_only_meta())]);
     let imported = project_from_otio(&otio, Path::new("/"), &mut probe, None).unwrap();
     assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
     let (_, back) = imported.project.timelines.iter().next().unwrap();
@@ -851,7 +871,7 @@ fn audio_only_media_round_trips_and_is_refused_on_video_tracks() {
             "source_range": range(start_samples, 48_000.0, 48_000.0),
             "media_references": { "DEFAULT_MEDIA": {
                 "OTIO_SCHEMA": "ExternalReference.1",
-                "target_url": "file:///tmp/voice.wav",
+                "target_url": VOICE_URL,
             }},
             "active_media_reference_key": "DEFAULT_MEDIA",
         })
@@ -924,7 +944,7 @@ fn media_url_count_counts_each_file_once() {
 fn a_clip_speed_round_trips_with_and_without_our_metadata() {
     let mut project = Project::default();
     let media = project.media_pool.insert(MediaItem {
-        path: "/media/b roll.mov".into(),
+        path: B_ROLL_PATH.into(),
         meta: meta(Rational::new(24, 1), 2400),
         content_hash: 42,
         compound: None,
@@ -954,10 +974,7 @@ fn a_clip_speed_round_trips_with_and_without_our_metadata() {
     let original = project.timelines[timeline_id].tracks[0].clips[0].clone();
 
     let import = |otio: &Value| {
-        let mut probe = probe_from(vec![(
-            "/media/b roll.mov",
-            meta(Rational::new(24, 1), 2400),
-        )]);
+        let mut probe = probe_from(vec![(B_ROLL_PATH, meta(Rational::new(24, 1), 2400))]);
         let imported = project_from_otio(otio, Path::new("/"), &mut probe, None).unwrap();
         assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
         let (_, tl) = imported.project.timelines.iter().next().unwrap();
@@ -1319,4 +1336,44 @@ fn a_reverse_speed_still_warns() {
     );
     let clip = &imported.project.timelines.values().next().unwrap().tracks[0].clips[0];
     assert_eq!(clip.freeze, None);
+}
+
+/// Windows URL forms convert correctly even when the test host is not
+/// Windows (the conversion is a pure string function).
+#[test]
+fn file_url_to_path_handles_windows_drive_unc_and_unix_urls() {
+    assert_eq!(
+        file_url_to_path_str("file:///C:/dir/a%20b.mp4", true).as_deref(),
+        Some(r"C:\dir\a b.mp4")
+    );
+    assert_eq!(
+        file_url_to_path_str("file:///D:/tmp/a.mp4", true).as_deref(),
+        Some(r"D:\tmp\a.mp4")
+    );
+    assert_eq!(
+        file_url_to_path_str("file://server/share/a%20b.mp4", true).as_deref(),
+        Some(r"\\server\share\a b.mp4")
+    );
+    assert_eq!(
+        file_url_to_path_str("file://server/share/a%20b.mp4", false).as_deref(),
+        Some("//server/share/a b.mp4")
+    );
+    assert_eq!(
+        file_url_to_path_str("file:///tmp/a%20b.mp4", false).as_deref(),
+        Some("/tmp/a b.mp4")
+    );
+    assert_eq!(
+        file_url_to_path_str("file:///tmp/a%20b.mp4", true).as_deref(),
+        Some("/tmp/a b.mp4")
+    );
+    assert_eq!(
+        file_url_to_path_str("file://localhost/tmp/a.mp4", false).as_deref(),
+        Some("/tmp/a.mp4")
+    );
+    // A host merely starting with "localhost" is an authority, not local.
+    assert_eq!(
+        file_url_to_path_str("file://localhostfoo/share/a.mp4", true).as_deref(),
+        Some(r"\\localhostfoo\share\a.mp4")
+    );
+    assert_eq!(file_url_to_path_str("file:///tmp/%zz.mp4", false), None);
 }

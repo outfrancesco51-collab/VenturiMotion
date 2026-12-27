@@ -1215,15 +1215,56 @@ fn to_frames(secs: f64, fps: Rational) -> FrameIdx {
 }
 
 fn url_to_path(url: &str, base_dir: &Path) -> Option<PathBuf> {
-    let Some(rest) = url.strip_prefix("file://") else {
-        if url.contains("://") || url.is_empty() {
-            return None;
+    if url.starts_with("file://") || url.starts_with("file:") {
+        return file_url_to_path_str(url, cfg!(windows)).map(PathBuf::from);
+    }
+    if url.contains("://") || url.is_empty() {
+        return None;
+    }
+    Some(base_dir.join(url))
+}
+
+/// Inverse of the export conversion, pure so the Windows form is
+/// testable on any host: `file:///C:/a%20b.mp4` -> `C:\a b.mp4` and
+/// `file://srv/share/a.mp4` -> `\\srv\share\a.mp4` when `windows`,
+/// `file:///tmp/a%20b.mp4` -> `/tmp/a b.mp4` either way.
+fn file_url_to_path_str(url: &str, windows: bool) -> Option<String> {
+    let rest = url
+        .strip_prefix("file://")
+        .or_else(|| url.strip_prefix("file:"))?;
+    let (authority, path) = if rest.starts_with('/') {
+        ("", rest)
+    } else {
+        match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, ""),
         }
-        return Some(base_dir.join(url));
     };
-    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
-    let mut bytes = Vec::with_capacity(rest.len());
-    let mut iter = rest.bytes();
+    let authority = percent_decode(authority)?;
+    let path = percent_decode(path)?;
+    if !authority.is_empty() && authority != "localhost" {
+        return Some(if windows {
+            format!(r"\\{}{}", authority, path.replace('/', "\\"))
+        } else {
+            format!("//{authority}{path}")
+        });
+    }
+    let bytes = path.as_bytes();
+    let is_drive = windows
+        && bytes.len() >= 3
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+        && (bytes.len() == 3 || bytes[3] == b'/');
+    if is_drive {
+        return Some(path[1..].replace('/', "\\"));
+    }
+    Some(path)
+}
+
+fn percent_decode(text: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut iter = text.bytes();
     while let Some(byte) = iter.next() {
         if byte == b'%' {
             let hex = [iter.next()?, iter.next()?];
@@ -1232,7 +1273,7 @@ fn url_to_path(url: &str, base_dir: &Path) -> Option<PathBuf> {
             bytes.push(byte);
         }
     }
-    Some(PathBuf::from(String::from_utf8(bytes).ok()?))
+    String::from_utf8(bytes).ok()
 }
 
 #[cfg(test)]

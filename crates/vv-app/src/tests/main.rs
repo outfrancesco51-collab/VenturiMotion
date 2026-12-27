@@ -4187,6 +4187,9 @@ fn space_plays_the_media_pool_preview_instead_of_leaving_it() {
 
 #[test]
 fn preview_plays_the_media_audio_and_leaving_it_restores_the_timeline_mix() {
+    if vv_audio::mixer::skip_without_output_device() {
+        return;
+    }
     let (_dir, mut app, _) = browse_fixture("audio.mp4");
     let fps = app.browse_fps();
     app.timeline_audio();

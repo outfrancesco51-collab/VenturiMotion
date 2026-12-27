@@ -604,7 +604,11 @@ impl LevelCache {
         let mut file = std::fs::File::open(self.path(key)?).ok()?;
         file.read_to_end(&mut bytes).ok()?;
         // The prune drops by last use, not by when the file was written.
-        let _ = file.set_modified(std::time::SystemTime::now());
+        // Windows refuses set_modified on a read-only handle: reopen.
+        drop(file);
+        if let Ok(file) = std::fs::File::options().write(true).open(self.path(key)?) {
+            let _ = file.set_modified(std::time::SystemTime::now());
+        }
         let (sources, part) = decode_parts(&bytes)?;
         if sources
             .iter()

@@ -30,6 +30,15 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 90
+    env:
+      # MSVC gives the main thread a 1 MiB stack (Unix: 8 MiB); the
+    # ffmpeg-sys-next bindgen build script overflowed it in run
+    # 52033701123 ("thread 'main' has overflowed its stack").
+    # RUST_MIN_STACK only sizes spawned threads, so the main-thread
+    # reserve is raised at link time with /STACK (applies to build
+    # scripts and to vv-app.exe alike); 32 MiB is reserve, not commit.
+    RUST_MIN_STACK: "33554432"
+    RUSTFLAGS: "-C link-arg=/STACK:33554432"
     steps:
       - uses: actions/checkout@v7
 

@@ -1,0 +1,68 @@
+name: Release Windows
+
+# Publishes the Venturi-windows-x64 artifact of a green Windows run as a
+# GitHub Release asset, so it has a stable direct download link instead
+# of expiring with the Actions artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create or update
+        required: true
+        default: v0.8.9-windows.1
+      run_id:
+        description: Windows workflow run holding the artifact
+        required: true
+        default: "52039195085"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      RUN_ID: ${{ inputs.run_id }}
+    steps:
+      - name: Download artifact from the Windows run
+        run: |
+          gh run download "$RUN_ID" --name Venturi-windows-x64 --dir dist
+          ls -lh dist
+          mv dist/Venturi-windows-x64.zip dist/VenturiMotion-windows-x64.zip
+          sha256sum dist/VenturiMotion-windows-x64.zip
+
+      - name: Create or update the release
+        run: |
+          cat > notes.md <<'EOF'
+          # VenturiMotion — Windows x64
+
+          Fork GPL-3.0 di Venturi con tema bianco/nero professionale, supporto Windows e accelerazione hardware wgpu (DX12/Vulkan, selezione automatica della GPU discreta).
+
+          ## Download e avvio
+          1. Scarica `VenturiMotion-windows-x64.zip`
+          2. Scompatta lo zip
+          3. Avvia `vv-app.exe` (le DLL FFmpeg restano nella stessa cartella)
+
+          Al primo avvio Windows SmartScreen può chiedere conferma perché l'eseguibile non è firmato: **Ulteriori informazioni → Esegui comunque**.
+
+          Nel log di avvio e in About trovi la riga `gpu active:` con GPU e backend scelti (es. RTX 4060, DX12/Vulkan).
+
+          ## Verifica
+          Build da master `f32b6a4`, run Windows #6 verde: 278 test vv-core su windows-latest, build MSVC release, smoke test di caricamento exe+DLL.
+          https://github.com/outfrancesco51-collab/VenturiMotion/actions/runs/52039195085
+
+          Licenza: GPL-3.0-or-later, vedi `LICENSE` nello zip. Sorgenti complete in questo repository.
+          EOF
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/VenturiMotion-windows-x64.zip --clobber
+            gh release edit "$TAG" --title "VenturiMotion v0.8.9 — Windows x64" --notes-file notes.md
+          else
+            gh release create "$TAG" dist/VenturiMotion-windows-x64.zip \
+              --title "VenturiMotion v0.8.9 — Windows x64" \
+              --notes-file notes.md
+          fi
+          gh release view "$TAG" --json url,assets

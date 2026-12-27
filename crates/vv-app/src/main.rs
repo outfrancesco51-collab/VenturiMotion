@@ -2,6 +2,10 @@
 //! viewer composes on the GPU the active clips of all the video tracks and passes
 //! the texture to egui-wgpu without readback (plans/REFACTOR_PIPELINE.md B2).
 
+// No console window behind the GUI on Windows release builds. Debug builds
+// keep it for logs; `vv-app mcp` over pipes still gets its std handles.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 #[macro_use]
 extern crate rust_i18n;
 rust_i18n::i18n!("locales", fallback = "en");
@@ -14,6 +18,7 @@ mod eq_panel;
 mod export_dialog;
 mod eyedropper;
 mod forced_relink_dialog;
+mod gpu;
 mod grade_panel;
 mod hw_decode;
 mod i18n;
@@ -5392,7 +5397,26 @@ fn main() -> eframe::Result<()> {
         viewport = viewport.with_icon(icon);
     }
 
-    let zero_copy = preview_zero_copy(settings.hw_decode);
+    let gpu_prefs = gpu::GpuPrefs::from_env();
+    eprintln!(
+        "vv-app gpu prefs: backend={:?} power={:?} present={:?} frame_latency={} msaa={}",
+        gpu_prefs.backend,
+        gpu_prefs.power,
+        gpu_prefs.present,
+        gpu_prefs.frame_latency,
+        gpu_prefs.msaa
+    );
+    // Vulkan zero-copy keeps decoded frames on the GPU; an explicit
+    // VV_WGPU_BACKEND=dx12 (or low power) opts out of it on purpose.
+    let zero_copy = gpu_prefs
+        .allows_zero_copy()
+        .then(|| preview_zero_copy(settings.hw_decode))
+        .flatten();
+    if zero_copy.is_some() {
+        eprintln!(
+            "vv-app gpu: Vulkan zero-copy preview device (hardware decode shares the UI GPU)"
+        );
+    }
     let wgpu_setup = match &zero_copy {
         Some(device) => eframe::egui_wgpu::WgpuSetupExisting {
             instance: device.instance.clone(),
@@ -5401,15 +5425,20 @@ fn main() -> eframe::Result<()> {
             queue: device.queue.clone(),
         }
         .into(),
-        None => eframe::egui_wgpu::WgpuSetupCreateNew {
-            device_descriptor: std::sync::Arc::new(|adapter| wgpu::DeviceDescriptor {
+        None => {
+            let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+            setup.instance_descriptor.backends = gpu_prefs.backends();
+            setup.power_preference = gpu_prefs.power;
+            setup.native_adapter_selector = Some(gpu_prefs.selector());
+            setup.device_descriptor = std::sync::Arc::new(|adapter| wgpu::DeviceDescriptor {
                 label: Some("egui wgpu device"),
+                // Capped by what the adapter offers (device_limits), so a
+                // small GPU is never asked for 8192 textures it lacks.
                 required_limits: vv_render::device_limits(adapter),
                 ..Default::default()
-            }),
-            ..eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle()
+            });
+            setup.into()
         }
-        .into(),
     };
     let zero_copy = zero_copy.map(|device| {
         let gpu = device.adapter.get_info();
@@ -5423,14 +5452,19 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport,
+        multisampling: gpu_prefs.msaa,
         wgpu_options: eframe::WgpuConfiguration {
+            surface: eframe::SurfaceConfig {
+                present_mode: gpu_prefs.present,
+                desired_maximum_frame_latency: Some(gpu_prefs.frame_latency),
+            },
             wgpu_setup,
             ..Default::default()
         },
         ..Default::default()
     };
 
-    eframe::run_native(
+    let result = eframe::run_native(
         "venturi",
         options,
         Box::new(move |cc| {
@@ -5467,6 +5501,16 @@ fn main() -> eframe::Result<()> {
             // Opened immediately: opening the audio stream blocks for hundreds of ms.
             app.timeline_audio = Some(TimelineAudio::new());
             if let Some(render_state) = cc.wgpu_render_state.clone() {
+                eprintln!(
+                    "vv-app gpu active: {} ({} adapters enumerated, present={:?}, msaa={})",
+                    gpu::describe(
+                        &render_state.adapter.get_info(),
+                        render_state.adapter.limits().max_texture_dimension_2d
+                    ),
+                    render_state.available_adapters.len(),
+                    gpu_prefs.present,
+                    gpu_prefs.msaa
+                );
                 app.compositor = vv_render::Compositor::new(
                     &render_state.adapter,
                     std::sync::Arc::new(render_state.device.clone()),
@@ -5483,7 +5527,14 @@ fn main() -> eframe::Result<()> {
             app.apply_mcp_setting(&cc.egui_ctx);
             Ok(Box::new(app))
         }),
-    )
+    );
+    if let Err(error) = &result {
+        eprintln!(
+            "vv-app: GPU/window init failed: {error}. Retry with \
+             VV_WGPU_BACKEND=vulkan, VV_WGPU_BACKEND=gl or VV_WGPU_MSAA=0."
+        );
+    }
+    result
 }
 
 /// The UI's device, opened with Vulkan video decode when the Playback

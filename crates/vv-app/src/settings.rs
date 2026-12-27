@@ -993,9 +993,16 @@ impl Settings {
     }
 
     pub fn default_path() -> Option<PathBuf> {
+        // XDG on Linux, %APPDATA% on Windows (where HOME is usually unset,
+        // which used to mean settings were never persisted there).
         let config = std::env::var_os("XDG_CONFIG_HOME")
             .filter(|d| !d.is_empty())
             .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("APPDATA")
+                    .filter(|d| !d.is_empty())
+                    .map(PathBuf::from)
+            })
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
         Some(config.join("venturi").join("settings.json"))
     }

@@ -1,4 +1,5 @@
-//! User library shared by all projects, in `$XDG_DATA_HOME/venturi/library`:
+//! User library shared by all projects, in `$XDG_DATA_HOME/venturi/library`
+//! (`%LOCALAPPDATA%\venturi\library` on Windows):
 //! assets (pool items, their files copied in) and attribute presets, one
 //! JSON file each so they can be synced or handed around one by one, and the
 //! folders the assets are sorted in.
@@ -128,6 +129,11 @@ impl Library {
         let data = std::env::var_os("XDG_DATA_HOME")
             .filter(|d| !d.is_empty())
             .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("LOCALAPPDATA")
+                    .filter(|d| !d.is_empty())
+                    .map(PathBuf::from)
+            })
             .or_else(|| {
                 std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share"))
             })?;

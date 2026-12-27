@@ -34,7 +34,23 @@ impl PluginInfo {
 pub fn default_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "windows") {
+        // The standard VST3 locations; user dir first, as on macOS.
+        // Loading a Windows bundle is not implemented yet (module::load),
+        // so the scan finds these but reports no loadable classes.
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(
+                PathBuf::from(local)
+                    .join("Programs")
+                    .join("Common")
+                    .join("VST3"),
+            );
+        }
+        if let Some(common) = std::env::var_os("CommonProgramFiles") {
+            dirs.push(PathBuf::from(common).join("VST3"));
+        }
+        dirs.push(PathBuf::from(r"C:\Program Files\Common Files\VST3"));
+    } else if cfg!(target_os = "macos") {
         // User dirs first: the first copy of a class id wins the scan dedupe.
         dirs.extend(home.map(|h| h.join("Library/Audio/Plug-Ins/VST3")));
         dirs.push(PathBuf::from("/Library/Audio/Plug-Ins/VST3"));

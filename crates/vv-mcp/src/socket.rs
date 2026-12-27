@@ -14,7 +14,9 @@ pub fn socket_dir() -> PathBuf {
         Some(runtime) => PathBuf::from(runtime).join("venturi"),
         None => std::env::temp_dir().join(format!(
             "venturi-{}",
-            std::env::var("USER").unwrap_or_default()
+            std::env::var("USER")
+                .or_else(|_| std::env::var("USERNAME"))
+                .unwrap_or_default()
         )),
     }
 }

@@ -264,6 +264,42 @@ codesign -vvv --deep /Applications/Venturi.app          # signature intact?
 A missing `x` is fixed with `chmod +x` on that file, a broken signature with
 `codesign --force --deep --sign - /Applications/Venturi.app`.
 
+### Windows (x86_64)
+
+CI (`.github/workflows/windows.yml`) builds `vv-app.exe` on
+`windows-latest` and uploads `Venturi-windows-x64.zip`: the exe, the
+FFmpeg DLLs it links, the licence and the README. Unzip and run
+`vv-app.exe`; there is no installer yet and the exe carries no embedded
+icon resource (the window icon is set at runtime).
+
+To build locally you need the MSVC toolchain (Visual Studio Build Tools),
+LLVM (`libclang.dll` for bindgen) and an FFmpeg 9.0 **shared** build with
+headers — BtbN's `ffmpeg-n9.0-*-win64-gpl-shared-9.0.zip` is what CI uses:
+
+```powershell
+$env:FFMPEG_DIR = "C:\path\to\ffmpeg-n9.0-latest-win64-gpl-shared-9.0"
+$env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+cargo run --release -p vv-app
+```
+
+The FFmpeg `bin` folder must be on `PATH` (or its DLLs next to the exe)
+for the program to start. Settings live in `%APPDATA%\venturi`, the
+library and caches in `%LOCALAPPDATA%\venturi`.
+
+GPU choice is explicit (see `crates/vv-app/src/gpu.rs`): discrete GPU
+first, then DX12, Vulkan, GL; the startup log and the About box name the
+active adapter, backend and driver. Overrides: `VV_WGPU_BACKEND`
+(`dx12|vulkan|gl`), `VV_WGPU_POWER` (`high|low`), `VV_WGPU_PRESENT`
+(`auto-vsync|fifo|mailbox|immediate|auto-no-vsync`), `VV_WGPU_MSAA`
+(`0|2|4|8`, default 4), `VV_WGPU_FRAME_LATENCY` (`1|2|3`). With hardware
+decode set to Vulkan, the preview keeps its zero-copy Vulkan device
+instead; `VV_WGPU_BACKEND=dx12` opts out of that.
+
+Known Windows gaps: VST3 plugin loading/editors and `vv-app mcp --attach`
+are not implemented yet (both report "not supported" instead of failing);
+audio goes through WASAPI via cpal and file dialogs are the native ones
+via rfd, neither verified on real hardware yet.
+
 ### Releases
 
 `.github/workflows/release.yml` builds the AppImages (x86_64, aarch64) and the

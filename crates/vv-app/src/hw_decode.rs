@@ -235,6 +235,11 @@ fn created(mode: HwDecodeMode) -> Vec<HwDevice> {
 /// Default budget for the HW surfaces: an eighth of the physical memory,
 /// which on Apple Silicon is also the GPU's.
 pub fn default_budget_bytes() -> usize {
+    physical_memory_bytes().map_or(1_000_000_000, |bytes| bytes / 8)
+}
+
+#[cfg(unix)]
+fn physical_memory_bytes() -> Option<usize> {
     // SAFETY: plain queries, -1 on failure.
     let (pages, page_size) = unsafe {
         (
@@ -242,10 +247,24 @@ pub fn default_budget_bytes() -> usize {
             libc::sysconf(libc::_SC_PAGESIZE),
         )
     };
-    if pages <= 0 || page_size <= 0 {
-        return 1_000_000_000;
-    }
-    pages as usize * page_size as usize / 8
+    (pages > 0 && page_size > 0).then(|| pages as usize * page_size as usize)
+}
+
+#[cfg(target_os = "windows")]
+fn physical_memory_bytes() -> Option<usize> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: status is sized as the API requires; failure returns 0.
+    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+    (ok != 0 && status.ullTotalPhys > 0).then(|| status.ullTotalPhys as usize)
+}
+
+#[cfg(not(any(unix, target_os = "windows")))]
+fn physical_memory_bytes() -> Option<usize> {
+    None
 }
 
 #[cfg(test)]

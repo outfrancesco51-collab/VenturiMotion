@@ -682,6 +682,13 @@ impl VenturiApp {
 
     pub(crate) fn show_about_dialog(&mut self, ctx: &egui::Context) {
         let icon = self.about_icon(ctx);
+        // Which GPU actually composites: discrete, integrated or software.
+        let gpu = self.egui_render_state.as_ref().map(|state| {
+            crate::gpu::describe(
+                &state.adapter.get_info(),
+                state.adapter.limits().max_texture_dimension_2d,
+            )
+        });
         egui::Window::new(t!("about.title"))
             .open(&mut self.about_open)
             .collapsible(false)
@@ -699,6 +706,14 @@ impl VenturiApp {
                         "about.author",
                         author = "Moreno Razzoli a.k.a. Morrolinux"
                     ));
+                    if let Some(gpu) = &gpu {
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(format!("GPU: {gpu}"))
+                                .small()
+                                .monospace(),
+                        );
+                    }
                 });
                 ui.add_space(8.0);
                 ui.collapsing(t!("about.transcription_model"), |ui| {

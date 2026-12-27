@@ -52,8 +52,11 @@ jobs:
           Nel log di avvio e in About trovi la riga `gpu active:` con GPU e backend scelti (es. RTX 4060, DX12/Vulkan).
 
           ## Verifica
-          Build da master `f32b6a4`, run Windows #6 verde: 278 test vv-core su windows-latest, build MSVC release, smoke test di caricamento exe+DLL.
-          https://github.com/outfrancesco51-collab/VenturiMotion/actions/runs/52039195085
+          Build da master `c754b55`, run Windows #8 verde: 278 test vv-core su windows-latest, build MSVC release, smoke test di caricamento exe+DLL.
+          https://github.com/outfrancesco51-collab/VenturiMotion/actions/runs/52163892877
+
+          ## Fix preview nera (build diagnostica)
+          Fallback NVDEC su laptop ibridi, zero-copy Vulkan solo verificato, shader transform con SampleLevel per DX12. Al primo frame composto l'app scrive `preview-diag.log` in `%APPDATA%\venturi\` con adapter/backend e statistiche pixel: se la preview fosse ancora nera, quel file indica lo stadio esatto.
 
           Licenza: GPL-3.0-or-later, vedi `LICENSE` nello zip. Sorgenti complete in questo repository.
           EOF

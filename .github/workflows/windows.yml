@@ -132,9 +132,19 @@ jobs:
       - name: Smoke test (exe + DLL loading)
         shell: pwsh
         run: |
-          $output = & "dist\Venturi-windows-x64\vv-app.exe" mcp --attach 2>&1
+          # Release builds use the Windows GUI subsystem (no console), so
+          # PowerShell's & does not wait for the exe and $LASTEXITCODE
+          # stays empty (run 52036602804). Start-Process -Wait with
+          # redirected streams waits and captures the real exit code.
+          $stdout = Join-Path $env:RUNNER_TEMP "smoke-stdout.txt"
+          $stderr = Join-Path $env:RUNNER_TEMP "smoke-stderr.txt"
+          $proc = Start-Process -FilePath "dist\Venturi-windows-x64\vv-app.exe" `
+            -ArgumentList "mcp", "--attach" -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          $output = (Get-Content $stdout -Raw -ErrorAction SilentlyContinue) +
+            (Get-Content $stderr -Raw -ErrorAction SilentlyContinue)
           Write-Host $output
-          if ($LASTEXITCODE -ne 1) { throw "expected exit 1, got $LASTEXITCODE" }
+          if ($proc.ExitCode -ne 1) { throw "expected exit 1, got $($proc.ExitCode)" }
           if ("$output" -notmatch "not supported") { throw "unexpected output: $output" }
 
       - name: Zip artifact

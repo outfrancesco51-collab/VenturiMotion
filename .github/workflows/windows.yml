@@ -1,0 +1,139 @@
+name: Windows
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [master]
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # vv-core has no native dependencies: its tests run on Windows as-is.
+  # The rest of the workspace needs FFmpeg, covered by the build job.
+  test-core:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-core
+      - name: Test vv-core
+        run: cargo test -p vv-core --locked
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-vv-app
+          cache-on-failure: true
+
+      # INCLUDE/LIB for bindgen (ffmpeg-sys-next) and lib.exe below.
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # ffmpeg-next 9 needs FFmpeg 9.0 shared libraries (libavcodec 63),
+      # the same major scripts/build-ffmpeg.sh builds on Linux/macOS.
+      # BtbN's "latest" asset name changes, so resolve the newest 9.0
+      # win64 GPL shared zip from the release list instead of a fixed URL.
+      - name: Download FFmpeg 9.0 shared (BtbN)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $releases = gh api "repos/BtbN/FFmpeg-Builds/releases?per_page=30" | ConvertFrom-Json
+          $asset = $releases.assets |
+            Where-Object { $_.name -match '^ffmpeg-n9\.0.*-win64-gpl-shared-9\.0\.zip$' } |
+            Select-Object -First 1
+          if (-not $asset) { throw "no FFmpeg 9.0 win64 gpl-shared asset found in BtbN releases" }
+          Write-Host "FFmpeg asset: $($asset.name)"
+          $zip = Join-Path $env:RUNNER_TEMP "ffmpeg.zip"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip
+          $extract = Join-Path $env:RUNNER_TEMP "ffmpeg-extract"
+          Expand-Archive -Path $zip -DestinationPath $extract -Force
+          $header = Get-ChildItem -Path $extract -Recurse -Filter "avcodec.h" |
+            Where-Object { $_.FullName -match 'include\\libavcodec\\avcodec\.h$' } |
+            Select-Object -First 1
+          if (-not $header) { throw "libavcodec headers not found in $($asset.name)" }
+          $ffmpegDir = $header.Directory.Parent.Parent.FullName
+          Write-Host "FFMPEG_DIR=$ffmpegDir"
+          "FFMPEG_DIR=$ffmpegDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Join-Path $ffmpegDir "bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          # MSVC links .lib import libraries; BtbN ships .def files, so
+          # generate any missing .lib from its .def.
+          Get-ChildItem -Path (Join-Path $ffmpegDir "lib") -Filter "*.def" | ForEach-Object {
+            $lib = Join-Path $_.DirectoryName ($_.BaseName + ".lib")
+            if (-not (Test-Path $lib)) {
+              & lib.exe "/def:$($_.FullName)" "/out:$lib" /machine:x64 | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "lib.exe failed for $($_.Name)" }
+            }
+          }
+          Get-ChildItem -Path (Join-Path $ffmpegDir "bin") -Filter "*.dll" |
+            ForEach-Object { Write-Host "dll: $($_.Name)" }
+
+      - name: Ensure libclang for bindgen
+        shell: pwsh
+        run: |
+          $llvm = "C:\Program Files\LLVM\bin"
+          if (-not (Test-Path (Join-Path $llvm "libclang.dll"))) {
+            choco install llvm -y --no-progress
+          }
+          if (-not (Test-Path (Join-Path $llvm "libclang.dll"))) {
+            throw "libclang.dll not found under $llvm"
+          }
+          "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Check vv-app
+        run: cargo check -p vv-app --locked
+
+      - name: Build vv-app (release)
+        run: cargo build --release -p vv-app --locked
+
+      # The exe links FFmpeg DLLs at load time: they ship next to it,
+      # together with the GPL licence text.
+      - name: Package
+        shell: pwsh
+        run: |
+          $dist = "dist\Venturi-windows-x64"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item "target\release\vv-app.exe" $dist
+          Copy-Item (Join-Path $env:FFMPEG_DIR "bin\*.dll") $dist
+          Copy-Item "LICENSE" $dist
+          Copy-Item "README.md" $dist
+          Get-ChildItem $dist | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
+
+      # Loads the exe and every DLL it links (FFmpeg included) without
+      # opening a window: `mcp --attach` is unsupported on Windows and
+      # must exit 1 with that message, not crash in the loader.
+      - name: Smoke test (exe + DLL loading)
+        shell: pwsh
+        run: |
+          $output = & "dist\Venturi-windows-x64\vv-app.exe" mcp --attach 2>&1
+          Write-Host $output
+          if ($LASTEXITCODE -ne 1) { throw "expected exit 1, got $LASTEXITCODE" }
+          if ("$output" -notmatch "not supported") { throw "unexpected output: $output" }
+
+      - name: Zip artifact
+        shell: pwsh
+        run: Compress-Archive -Path "dist\Venturi-windows-x64\*" -DestinationPath "dist\Venturi-windows-x64.zip" -Force
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Venturi-windows-x64
+          path: dist/Venturi-windows-x64.zip
+          if-no-files-found: error

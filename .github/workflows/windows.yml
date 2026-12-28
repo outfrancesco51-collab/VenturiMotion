@@ -110,6 +110,7 @@ jobs:
       - name: Check vv-app
         run: cargo check -p vv-app --locked
       - name: Test vv-app
+        timeout-minutes: 35
         run: cargo test -p vv-app --locked
 
       - name: Build vv-app (release)

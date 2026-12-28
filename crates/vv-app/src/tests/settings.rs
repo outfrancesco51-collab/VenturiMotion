@@ -432,6 +432,9 @@ fn a_blocked_bundle_is_retried_only_once_it_changed_on_disk() {
     settings.vst3_blocklist = vec![Blocked::new(bundle.clone()), legacy("/x/Old.vst3")];
     let recorded = settings.vst3_blocklist[0].modified;
     assert!(recorded.is_some());
+    // Without this, bundle_mtime silently falls back to the bundle
+    // directory and touching the binary never unblocks it (run #14).
+    assert_eq!(vv_plugin::bundle_binary(&bundle), Some(binary.clone()));
 
     settings.prepare_plugin_scan(true, &marker);
     assert_eq!(settings.vst3_blocklist.len(), 2);

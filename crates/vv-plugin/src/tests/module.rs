@@ -1,4 +1,7 @@
-use super::{LoadError, Registry, c_str, cached, linux_binary, sdk_arch_dir, so_file_name};
+use super::{
+    LoadError, Registry, c_str, cached, linux_binary, sdk_arch_dir, so_file_name, win_arch_dir,
+    windows_binary,
+};
 use std::ffi::c_char;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -260,6 +263,25 @@ fn the_mapped_folder_wins_and_a_missing_binary_reports_the_mapped_path() {
     assert_eq!(
         linux_binary(&bundle, none, "i386-linux"),
         bundle.join("Contents/i386-linux/Missing.so")
+    );
+    let _ = std::fs::remove_dir_all(&bundle);
+}
+
+#[test]
+fn windows_binary_resolves_the_sdk_folder_and_falls_back_to_any_win_folder() {
+    assert_eq!(win_arch_dir("x86_64"), "x86_64-win");
+    assert_eq!(win_arch_dir("aarch64"), "arm64-win");
+    assert_eq!(win_arch_dir("x86"), "x86-win");
+    let bundle = bundle_with("vv-win-fallback", &["Contents/arm64-win/Gain.vst3"]);
+    let stem = std::ffi::OsStr::new("Gain");
+    assert_eq!(
+        windows_binary(&bundle, stem, "x86_64-win"),
+        bundle.join("Contents/arm64-win/Gain.vst3")
+    );
+    let none = std::ffi::OsStr::new("Missing");
+    assert_eq!(
+        windows_binary(&bundle, none, "x86_64-win"),
+        bundle.join("Contents/x86_64-win/Missing.vst3")
     );
     let _ = std::fs::remove_dir_all(&bundle);
 }

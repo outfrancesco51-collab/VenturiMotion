@@ -128,7 +128,7 @@ fn cached<T: Clone>(
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn stem(bundle: &Path) -> Result<&std::ffi::OsStr, String> {
     bundle
         .file_stem()
@@ -163,6 +163,29 @@ fn binary_path(bundle: &Path) -> Result<PathBuf, String> {
     Ok(linux_binary(bundle, stem(bundle)?, &arch))
 }
 
+// Loading is not supported on Windows yet, but callers still watch the
+// binary for changes (blocklist retry), so its path must resolve.
+#[cfg(target_os = "windows")]
+fn binary_path(bundle: &Path) -> Result<PathBuf, String> {
+    let arch = win_arch_dir(std::env::consts::ARCH);
+    Ok(windows_binary(bundle, stem(bundle)?, &arch))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn win_arch_dir(arch: &str) -> String {
+    match arch {
+        "aarch64" => "arm64-win".into(),
+        _ => format!("{arch}-win"),
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_binary(bundle: &Path, stem: &std::ffi::OsStr, arch_dir: &str) -> PathBuf {
+    let mut file = stem.to_os_string();
+    file.push(".vst3");
+    arch_binary(bundle, &file, arch_dir, "-win")
+}
+
 // VST3 bundle folders use `uname -m` names, which differ from Rust's ARCH.
 #[cfg(any(not(target_os = "macos"), test))]
 fn sdk_arch_dir(arch: &str, big_endian: bool) -> String {
@@ -177,9 +200,13 @@ fn sdk_arch_dir(arch: &str, big_endian: bool) -> String {
 // Falls back to any `*-linux` folder holding the binary (armv8l, i686, ...).
 #[cfg(any(not(target_os = "macos"), test))]
 fn linux_binary(bundle: &Path, stem: &std::ffi::OsStr, arch_dir: &str) -> PathBuf {
+    arch_binary(bundle, &so_file_name(stem), arch_dir, "-linux")
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn arch_binary(bundle: &Path, file: &std::ffi::OsStr, arch_dir: &str, suffix: &str) -> PathBuf {
     let contents = bundle.join("Contents");
-    let file = so_file_name(stem);
-    let mapped = contents.join(arch_dir).join(&file);
+    let mapped = contents.join(arch_dir).join(file);
     if mapped.is_file() {
         return mapped;
     }
@@ -187,8 +214,8 @@ fn linux_binary(bundle: &Path, stem: &std::ffi::OsStr, arch_dir: &str) -> PathBu
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.file_name().to_string_lossy().ends_with("-linux"))
-        .map(|e| e.path().join(&file))
+        .filter(|e| e.file_name().to_string_lossy().ends_with(suffix))
+        .map(|e| e.path().join(file))
         .find(|p| p.is_file())
         .unwrap_or(mapped)
 }
@@ -200,7 +227,7 @@ fn so_file_name(stem: &std::ffi::OsStr) -> std::ffi::OsString {
     name
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 fn binary_path(_bundle: &Path) -> Result<PathBuf, String> {
     Err("VST3 plugins are not supported on this platform".into())
 }

@@ -412,7 +412,15 @@ fn a_blocked_bundle_is_retried_only_once_it_changed_on_disk() {
     let bundle = dir.join("Crash.vst3");
     #[cfg(target_os = "macos")]
     let binary = bundle.join("Contents/MacOS/Crash");
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    let binary = bundle.join(format!(
+        "Contents/{}-win/Crash.vst3",
+        match std::env::consts::ARCH {
+            "aarch64" => "arm64",
+            arch => arch,
+        }
+    ));
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let binary = bundle.join(format!(
         "Contents/{}-linux/Crash.so",
         std::env::consts::ARCH
@@ -430,13 +438,35 @@ fn a_blocked_bundle_is_retried_only_once_it_changed_on_disk() {
 
     let later = std::time::SystemTime::UNIX_EPOCH
         + std::time::Duration::from_secs(recorded.unwrap() + 1000);
-    // Windows refuses set_modified on a read-only handle.
-    std::fs::File::options()
-        .write(true)
-        .open(&binary)
-        .unwrap()
-        .set_modified(later)
-        .unwrap();
+    // Windows refuses set_modified on a read-only handle, but a
+    // GENERIC_WRITE handle stamps last-write = now when it closes,
+    // overwriting the time just set (run #12: the bundle looked
+    // unchanged again). FILE_WRITE_ATTRIBUTES (0x100) is the access
+    // SetFileTime actually requires, and closing such a handle does
+    // not stamp the file.
+    #[cfg(target_os = "windows")]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .access_mode(0x0000_0100)
+            .open(&binary)
+            .unwrap()
+    };
+    #[cfg(not(target_os = "windows"))]
+    let file = std::fs::File::options().write(true).open(&binary).unwrap();
+    file.set_modified(later).unwrap();
+    drop(file);
+    assert_eq!(
+        std::fs::metadata(&binary)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+        recorded.unwrap() + 1000,
+        "the changed bundle time must be visible on disk"
+    );
     settings.prepare_plugin_scan(false, &marker);
     assert_eq!(settings.vst3_blocklist.len(), 2);
     settings.prepare_plugin_scan(true, &marker);

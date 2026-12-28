@@ -135,7 +135,13 @@ impl VideoCodec {
             return Some(available);
         }
         if !STARTED[self as usize].swap(true, Ordering::Relaxed) {
-            std::thread::spawn(move || self.is_available());
+            std::thread::spawn(move || {
+                // A panicking check must still record an answer: without
+                // it availability() stays None and callers poll forever.
+                if std::panic::catch_unwind(|| self.is_available()).is_err() {
+                    let _ = AVAILABLE[self as usize].set(false);
+                }
+            });
         }
         None
     }

@@ -34,7 +34,12 @@ fn library_with_asset(root: &Path) -> library::Library {
     let payload = vv_core::clipboard::ClipboardPayload::new(origin, &project, &[media], &[]);
     let mut library = library::Library::open(root.join("library"));
     library.add_asset("Music".into(), None, payload);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while library.assets.is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "library asset never arrived"
+        );
         assert!(library.poll().is_empty());
         std::thread::sleep(std::time::Duration::from_millis(5));
     }

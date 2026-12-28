@@ -207,11 +207,16 @@ impl VenturiApp {
 
     #[cfg(test)]
     pub(crate) fn wait_for_library_copies(&mut self) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while self
             .project_copier
             .as_ref()
             .is_some_and(|c| c.progress().is_some())
         {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "wait_for_library_copies timed out"
+            );
             self.poll_library_copies();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }

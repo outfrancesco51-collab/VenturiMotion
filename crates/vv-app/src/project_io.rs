@@ -184,7 +184,12 @@ impl VenturiApp {
     #[cfg(test)]
     pub(crate) fn wait_for_import(&mut self) {
         let ctx = egui::Context::default();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while self.session.is_importing() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "wait_for_import timed out"
+            );
             self.poll_session(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -704,7 +709,12 @@ impl VenturiApp {
     #[cfg(test)]
     pub(crate) fn wait_for_otio_import(&mut self) {
         let ctx = egui::Context::default();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while self.session.otio_progress().is_some() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "wait_for_otio_import timed out"
+            );
             self.poll_session(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -1242,7 +1252,12 @@ impl VenturiApp {
     #[cfg(test)]
     pub(crate) fn wait_for_relink(&mut self) {
         let ctx = egui::Context::default();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while self.session.relink_progress().is_some() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "wait_for_relink timed out"
+            );
             self.poll_session(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }

@@ -285,7 +285,16 @@ fn the_chosen_gpu_decoder_goes_first_and_is_remembered() {
 }
 
 fn wait_for_encoder_checks(dialog: &mut ExportDialog) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while dialog.poll_encoder_checks() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "encoder checks never finished: {:?}",
+            VideoCodec::choices()
+                .iter()
+                .map(|codec| (codec, codec.availability()))
+                .collect::<Vec<_>>()
+        );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
